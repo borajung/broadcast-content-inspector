@@ -1,0 +1,23 @@
+# 의존성
+/node_modules
+
+# Next.js 빌드 산출물
+/.next
+/out
+next-env.d.ts
+
+# 환경 변수 (실제 키 — 절대 커밋 금지)
+.env
+.env.local
+
+# 검수 산출물 (업로드·프레임·리포트)
+/output
+/tmp
+
+# 테스트용 생성 영상
+/test.mp4
+
+# OS / 에디터
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,87 @@
+/*
+ * 디자인 토큰 — 라이트 모드 · 미니멀 · 차분한 중립 베이스 + 등급 색상 강조.
+ * 색은 "등급"에만 쓰고, 베이스는 조용한 흰/회색으로 유지한다.
+ */
+:root {
+  /* 중립 베이스 */
+  --bg-page: #f7f8fa;
+  --bg-card: #ffffff;
+  --text-primary: #1a1b20;
+  --text-secondary: #5b5e6b;
+  --text-hint: #9aa0ad;
+  --border: #ecedf1;
+
+  /* 포인트(기능 액션·링크 전용) — 등급 색과 절대 섞지 않는다 */
+  --accent: #4f46e5;
+
+  /* 등급 색상 (배지·라벨·카운트 카드 등 등급을 나타내는 모든 곳에서 동일) */
+  --grade-pass-bg: #e9f7ef;
+  --grade-pass-fg: #16a34a;
+
+  --grade-l1-bg: #fef7e0;
+  --grade-l1-fg: #b7791f;
+
+  --grade-l2-bg: #fdefe6;
+  --grade-l2-fg: #c2410c;
+
+  --grade-l3-bg: #fdecec;
+  --grade-l3-fg: #dc2626;
+
+  --grade-review-bg: #f3f0fb;
+  --grade-review-fg: #7c3aed;
+
+  /* 형태 */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--bg-page);
+  color: var(--text-primary);
+  font-family: var(--font-nanum), 'NanumGothic', '나눔고딕', system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+/* 결과 진입 시 한 번의 정돈된 등장(스태거) */
+@keyframes fadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.reveal {
+  animation: fadeUp 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* 타임코드 등 숫자 정렬용(한글 본문은 나눔고딕 유지) */
+.mono {
+  font-family: ui-monospace, 'Consolas', 'Cascadia Code', monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
