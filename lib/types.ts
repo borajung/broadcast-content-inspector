@@ -63,6 +63,21 @@ export interface FrameJudgement {
   judgedAt: string; // 판정 완료 시각(ISO)
 }
 
+/** 음성(발화) 구간 1건의 판정 결과 (이미지 FrameJudgement 의 텍스트판) */
+export interface AudioJudgement {
+  text: string;
+  status: 'ok' | '검토필요';
+  parseFailed: boolean;
+  uncertain: boolean | null;
+  detections: FrameDetection[];
+  reviewReason: string | null;
+  model: string;
+  attempts: number;
+  raw: string;
+  rawAttempts: string[];
+  judgedAt: string;
+}
+
 // ── 분류 · 보정 · 종합판정 ──────────────────────────────────
 export type FrameClass = '정상' | 'L1' | 'L2' | 'L3' | '검토필요';
 /** 보정 계산에 쓰는 등급 사다리(검토필요 제외): 정상 < L1 < L2 < L3 */
@@ -129,6 +144,8 @@ export interface ReportFrameInput {
   secondaryModel?: string | null;
   secondaryRaw?: string | null;
   judgedAt?: string | null;
+  source?: 'image' | 'audio'; // 출처 (기본 image)
+  text?: string | null; // 음성: 발화 텍스트
 }
 
 /** 사용 모델 정보 */
@@ -144,9 +161,11 @@ export interface ReportModels {
 /** report.json 프레임 레코드 */
 export interface ReportFrameRecord {
   index: number;
+  source: 'image' | 'audio'; // 출처
+  text: string | null; // 음성: 발화 텍스트(이미지는 null)
   timecode: string | null;
-  imagePath: string | null; // 원본 캡처 경로
-  violationImagePath: string | null; // 위반 모음 폴더 경로(정상 외만)
+  imagePath: string | null; // 원본 캡처 경로(음성은 null)
+  violationImagePath: string | null; // 위반 모음 폴더 경로(정상 외 이미지만)
   frameClass: FrameClass;
   baseClass: FrameClass;
   reason: string;

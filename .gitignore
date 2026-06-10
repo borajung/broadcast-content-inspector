@@ -14,8 +14,9 @@ next-env.d.ts
 /output
 /tmp
 
-# 테스트용 생성 영상
+# 테스트용 생성 영상/오디오
 /test.mp4
+/test_audio.wav
 
 # OS / 에디터
 .DS_Store

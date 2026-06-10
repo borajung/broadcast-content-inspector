@@ -59,6 +59,35 @@ export async function probeDurationSec(videoPath: string): Promise<number> {
   return duration;
 }
 
+/** 영상에 오디오 스트림이 있는지 확인한다 */
+export async function hasAudioStream(videoPath: string): Promise<boolean> {
+  const { stdout } = await runProcess(ffprobeBin, [
+    '-v', 'error',
+    '-select_streams', 'a',
+    '-show_entries', 'stream=index',
+    '-of', 'csv=p=0',
+    videoPath,
+  ]);
+  return stdout.trim().length > 0;
+}
+
+/** 영상에서 오디오를 16kHz mono wav 로 추출한다(STT 입력용) */
+export async function extractAudio(videoPath: string, outPath: string): Promise<void> {
+  if (!ffmpegBin) {
+    throw new Error('ffmpeg 바이너리를 찾지 못했습니다. `npm install` 로 ffmpeg-static을 설치하세요.');
+  }
+  const { code, stderr } = await runProcess(ffmpegBin, [
+    '-i', videoPath,
+    '-vn', // 비디오 제외
+    '-ac', '1', // mono
+    '-ar', '16000', // 16kHz
+    '-y', outPath,
+  ]);
+  if (code !== 0) {
+    throw new Error(`오디오 추출 실패: ${stderr.trim()}`);
+  }
+}
+
 /**
  * 샘플링 지점(초) 목록을 계산한다.
  * - 기본: 0초부터 interval 간격.

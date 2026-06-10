@@ -39,6 +39,8 @@ type UiFrame = {
   firstPassClass: string;
   secondaryApplied: boolean;
   secondaryChanged: boolean;
+  source: 'image' | 'audio';
+  text: string | null;
 };
 type Ui = {
   verdict: string;
@@ -47,6 +49,8 @@ type Ui = {
   reviewPendingCount: number;
   reviewQueueCount: number;
   secondaryUsed: boolean;
+  audioUsed: boolean;
+  sttModel: string | null;
   video: { fileName: string; durationTimecode: string; samplingNote: string; intervalSec: number; sampledFrameCount: number };
   frames: UiFrame[];
 };
@@ -110,6 +114,31 @@ function SecondaryTag({ from, to }: { from: string; to: string }) {
   );
 }
 
+// 출처(이미지/음성) 표시 — 중립색(등급/인디고와 분리)
+function SourceTag({ source }: { source: 'image' | 'audio' }) {
+  const audio = source === 'audio';
+  return (
+    <span
+      title={audio ? '음성(발화) 기반 검출' : '이미지(프레임) 기반 검출'}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 4,
+        background: audio ? '#eef1fb' : '#eef0f4',
+        color: 'var(--text-secondary)',
+        border: '1px solid var(--border)',
+        borderRadius: 6,
+        padding: '2px 7px',
+        fontSize: 11,
+        fontWeight: 700,
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {audio ? '🔊 음성' : '🖼 이미지'}
+    </span>
+  );
+}
+
 const card = {
   background: 'var(--bg-card)',
   border: '1px solid var(--border)',
@@ -138,6 +167,7 @@ export default function Home() {
   const [stageLabel, setStageLabel] = useState('');
   const [primary, setPrimary] = useState({ done: 0, total: 0 });
   const [secondary, setSecondary] = useState({ done: 0, total: 0, active: false });
+  const [audio, setAudio] = useState({ done: 0, total: 0, active: false });
 
   const [result, setResult] = useState<{ jobId: string; ui: Ui } | null>(null);
   const [selected, setSelected] = useState<UiFrame | null>(null);
@@ -185,6 +215,7 @@ export default function Home() {
     setSelected(null);
     setPrimary({ done: 0, total: 0 });
     setSecondary({ done: 0, total: 0, active: false });
+    setAudio({ done: 0, total: 0, active: false });
     setStageLabel('준비 중…');
     setPhase('inspecting');
 
@@ -195,10 +226,14 @@ export default function Home() {
       if (m.type === 'stage') {
         setStageLabel(m.message);
         if (m.stage === 'secondary') setSecondary((s) => ({ ...s, active: true }));
+        if (m.stage === 'audio_extract' || m.stage === 'audio_stt' || m.stage === 'audio_judge') {
+          setAudio((s) => ({ ...s, active: true }));
+        }
       } else if (m.type === 'meta') {
         setPrimary({ done: 0, total: m.total });
       } else if (m.type === 'progress') {
         if (m.stage === 'primary') setPrimary({ done: m.done, total: m.total });
+        else if (m.stage === 'audio') setAudio({ done: m.done, total: m.total, active: true });
         else setSecondary({ done: m.done, total: m.total, active: true });
       } else if (m.type === 'done') {
         setResult({ jobId: m.jobId, ui: m.ui });
@@ -336,6 +371,11 @@ export default function Home() {
               <ProgressBar label="2차 재판정 (검토필요)" done={secondary.done} total={secondary.total} accent />
             </div>
           )}
+          {audio.active && (
+            <div style={{ marginTop: 14 }}>
+              <ProgressBar label="음성 검사 (STT·발화 판정)" done={audio.done} total={audio.total} />
+            </div>
+          )}
           <p style={{ margin: '18px 0 0', color: 'var(--text-hint)', fontSize: 12.5 }}>
             샘플링한 프레임을 모델로 판정하는 중입니다. 프레임 수와 2차 사용 여부에 따라 시간이 걸릴 수 있습니다.
           </p>
@@ -467,8 +507,9 @@ function ResultView({
                     transition: 'background 0.12s ease',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: d0 || f.reviewReasons.length ? 6 : 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
                     <Badge label={f.frameClass} />
+                    <SourceTag source={f.source} />
                     <span className="mono" style={{ fontSize: 13, fontWeight: 700 }}>{f.timecode}</span>
                     {d0 && (
                       <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
@@ -483,6 +524,9 @@ function ResultView({
                     )}
                   </div>
                   <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                    {f.source === 'audio' && f.text && (
+                      <span style={{ color: 'var(--text-primary)' }}>“{f.text}” </span>
+                    )}
                     {d0 ? d0.reason : f.reviewReasons.join(' · ') || '검토필요'}
                   </div>
                 </button>
@@ -498,17 +542,26 @@ function ResultView({
           </div>
           {selected ? (
             <div style={{ ...card, padding: 14 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
                 <Badge label={selected.frameClass} />
+                <SourceTag source={selected.source} />
                 <span className="mono" style={{ fontWeight: 700 }}>{selected.timecode}</span>
-                <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--text-hint)' }}>이 시점 캡처</span>
+                <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--text-hint)' }}>
+                  {selected.source === 'audio' ? '발화 구간' : '이 시점 캡처'}
+                </span>
               </div>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={`/api/frame?file=${encodeURIComponent(selected.captureImagePath)}`}
-                alt={selected.timecode}
-                style={{ width: '100%', borderRadius: 8, border: '1px solid var(--border)', display: 'block' }}
-              />
+              {selected.source === 'image' ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={`/api/frame?file=${encodeURIComponent(selected.captureImagePath)}`}
+                  alt={selected.timecode}
+                  style={{ width: '100%', borderRadius: 8, border: '1px solid var(--border)', display: 'block' }}
+                />
+              ) : (
+                <div style={{ padding: 12, borderRadius: 8, border: '1px solid var(--border)', background: '#f8f9fb', fontSize: 14, lineHeight: 1.6, color: 'var(--text-primary)' }}>
+                  “{selected.text || '(발화 텍스트 없음)'}”
+                </div>
+              )}
               {selected.detections.length > 0 && (
                 <div style={{ marginTop: 12 }}>
                   {selected.detections.map((d, i) => (

@@ -16,7 +16,7 @@ export const config = {
   openaiApiKey: process.env.OPENAI_API_KEY ?? '',
 
   // 프레임 샘플링
-  sampleIntervalSec: num(process.env.SAMPLE_INTERVAL_SEC, 5), // N초 간격
+  sampleIntervalSec: num(process.env.SAMPLE_INTERVAL_SEC, 1), // N초 간격
   maxFrames: num(process.env.MAX_FRAMES, 100), // 프레임 수 상한(초과 시 균등 샘플링)
 
   // 모델 호출
@@ -29,6 +29,14 @@ export const config = {
 
   // 등급 보정
   clipConsecutiveThreshold: num(process.env.CLIP_CONSECUTIVE_THRESHOLD, 3), // 클립 연속 보정 기준 프레임 수
+
+  // 음성(오디오) 검사
+  audioEnabled: bool(process.env.AUDIO_ENABLED, true), // 음성 검사 단계 on/off
+  sttModel: process.env.STT_MODEL ?? 'medium', // faster-whisper 모델 크기(tiny/base/small/medium/large-v3)
+  sttLanguage: process.env.STT_LANGUAGE ?? 'ko', // 인식 언어(빈 값이면 자동 감지)
+  sttComputeType: process.env.STT_COMPUTE_TYPE ?? 'int8', // CPU 권장 int8
+  pythonCmd: process.env.PYTHON_CMD ?? 'python', // faster-whisper 실행 파이썬
+  audioWindowSec: num(process.env.AUDIO_WINDOW_SEC, 15), // 음성 판정 구간(초) — 자막을 이 길이로 묶어 판정
 
   // 기준 문서
   rulesPath: process.env.RULES_PATH ?? 'rules/금칙기준.md',

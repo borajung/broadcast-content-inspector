@@ -4,8 +4,10 @@
 import path from 'node:path';
 import pLimit from 'p-limit';
 import { config } from './config';
-import { OUTPUT_ROOT, sampleVideo } from './ffmpeg';
+import { OUTPUT_ROOT, extractAudio, hasAudioStream, sampleVideo } from './ffmpeg';
 import { judgeFrame } from './judge';
+import { judgeSegments } from './judgeAudio';
+import { transcribeAudio, windowSegments } from './stt';
 import { classifyFrames } from './classify';
 import { buildReport, writeReportFiles, type WriteReportResult } from './report';
 import type {
@@ -17,12 +19,14 @@ import type {
 } from './types';
 
 export type ProgressEvent =
-  | { type: 'stage'; stage: 'sampling' | 'primary' | 'secondary' | 'report'; message: string }
-  | { type: 'progress'; stage: 'primary' | 'secondary'; done: number; total: number }
+  | { type: 'stage'; stage: 'sampling' | 'primary' | 'secondary' | 'audio_extract' | 'audio_stt' | 'audio_judge' | 'report'; message: string }
+  | { type: 'progress'; stage: 'primary' | 'secondary' | 'audio'; done: number; total: number }
   | { type: 'meta'; total: number; durationTimecode: string; fileName: string };
 
 export interface UiFrame {
   index: number;
+  source: 'image' | 'audio'; // 출처
+  text: string | null; // 음성: 발화 텍스트
   timecode: string;
   seconds: number;
   frameClass: string;
@@ -49,6 +53,8 @@ export interface PipelineResult {
     reviewPendingCount: number;
     reviewQueueCount: number;
     secondaryUsed: boolean;
+    audioUsed: boolean;
+    sttModel: string | null;
     video: { fileName: string; durationTimecode: string; samplingNote: string; intervalSec: number; sampledFrameCount: number };
     frames: UiFrame[];
   };
@@ -134,12 +140,12 @@ export async function runPipeline(
   // 최종 판정 = 2차가 있으면 2차, 없으면 1차
   const finalJudge = (i: number): FrameJudgement => secondaryByIndex.get(i) ?? primary[i];
 
-  // 4) 리포트 입력 구성 + 분류·종합판정(buildReport 내부) + 파일 출력
-  onProgress({ type: 'stage', stage: 'report', message: '리포트 생성 중…' });
-  const reportFrames: ReportFrameInput[] = frames.map((f, i) => {
+  // 4) 이미지 리포트 입력 구성 (출처 image)
+  const imageReportFrames: ReportFrameInput[] = frames.map((f, i) => {
     const fin = finalJudge(i);
     const sec = secondaryByIndex.get(i);
     return {
+      source: 'image',
       timecode: f.timecode,
       imagePath: f.imagePath,
       detections: fin.detections,
@@ -152,6 +158,63 @@ export async function runPipeline(
       judgedAt: fin.judgedAt,
     };
   });
+  const imageSeconds = frames.map((f) => f.seconds);
+
+  // 5) 음성(오디오) 검사 — 이미지와 별개로 얹는다 (토글). 실패해도 이미지 결과는 유지.
+  const audioReportFrames: ReportFrameInput[] = [];
+  const audioSeconds: number[] = [];
+  let audioUsed = false;
+  if (config.audioEnabled) {
+    const has = await hasAudioStream(videoPath).catch(() => false);
+    if (has) {
+      try {
+        onProgress({ type: 'stage', stage: 'audio_extract', message: '오디오 추출 중…' });
+        const audioPath = path.join(OUTPUT_ROOT, sampling.jobId, 'audio.wav');
+        await extractAudio(videoPath, audioPath);
+
+        onProgress({ type: 'stage', stage: 'audio_stt', message: `음성→텍스트 변환 중… (faster-whisper ${config.sttModel}, 수 분 걸릴 수 있음)` });
+        const tr = await transcribeAudio(audioPath);
+        const windows = windowSegments(tr.segments);
+
+        onProgress({ type: 'stage', stage: 'audio_judge', message: `음성 판정 중… (${windows.length}구간)` });
+        const judged = await judgeSegments(
+          windows.map((w) => w.text),
+          undefined,
+          (done, total) => onProgress({ type: 'progress', stage: 'audio', done, total })
+        );
+
+        windows.forEach((w, i) => {
+          audioReportFrames.push({
+            source: 'audio',
+            text: w.text,
+            timecode: w.timecode,
+            imagePath: null,
+            detections: judged[i].detections,
+            uncertain: judged[i].uncertain,
+            parseFailed: judged[i].parseFailed,
+            primaryModel: judged[i].model,
+            primaryRaw: judged[i].raw,
+            secondaryModel: null,
+            secondaryRaw: null,
+            judgedAt: judged[i].judgedAt,
+          });
+          audioSeconds.push(w.start);
+        });
+        audioUsed = true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error('[pipeline] 음성 검사 실패:', msg);
+        onProgress({ type: 'stage', stage: 'audio_stt', message: `음성 검사 건너뜀: ${msg}` });
+      }
+    } else {
+      onProgress({ type: 'stage', stage: 'audio_stt', message: '오디오 트랙 없음 — 음성 검사 생략' });
+    }
+  }
+
+  // 6) 통합 리포트(이미지+음성) + 파일 출력
+  onProgress({ type: 'stage', stage: 'report', message: '리포트 생성 중…' });
+  const combinedFrames = [...imageReportFrames, ...audioReportFrames];
+  const N = imageReportFrames.length; // report.frames 앞쪽 N개 = 이미지
 
   const finishedAt = new Date().toISOString();
   const models: ReportModels = {
@@ -167,39 +230,55 @@ export async function runPipeline(
     video: sampling.meta,
     models,
     processing: { startedAt, finishedAt },
-    frames: reportFrames,
+    frames: combinedFrames,
   });
 
   const outputDir = path.join(OUTPUT_ROOT, sampling.jobId);
   const written = await writeReportFiles(outputDir, report);
 
-  // UI용 프레임 (분류 결과 기준)
-  const verdictFinal = classifyFrames(
-    frames.map((f, i) => {
-      const fin = finalJudge(i);
-      return { index: i, imagePath: f.imagePath, timecode: f.timecode, uncertain: fin.uncertain, parseFailed: fin.parseFailed, detections: fin.detections };
-    })
-  );
-  const uiFrames: UiFrame[] = verdictFinal.frames.map((c, i) => {
-    // 실제로 2차 재판정이 수행된 프레임만 적용으로 본다(토글 off면 비어 있음)
-    const secondaryApplied = secondaryByIndex.has(c.index);
+  // UI 프레임 (report.frames 기준: 앞 N개 이미지, 이후 음성). 타임라인 순 정렬.
+  const inQueue = (cls: string) => cls === '검토필요' || cls === 'L3' || cls === 'L2';
+  const uiFrames: UiFrame[] = report.frames.map((r, i) => {
+    if (i < N) {
+      const secondaryApplied = secondaryByIndex.has(i);
+      return {
+        index: i,
+        source: 'image' as const,
+        text: null,
+        timecode: r.timecode ?? '',
+        seconds: imageSeconds[i],
+        frameClass: r.frameClass,
+        baseClass: r.baseClass,
+        detections: r.detections,
+        corrections: r.corrections,
+        reviewReasons: r.reviewReasons,
+        inReviewQueue: inQueue(r.frameClass),
+        captureImagePath: r.imagePath ?? '',
+        firstPassClass: verdict1.frames[i].frameClass,
+        secondaryApplied,
+        secondaryChanged: secondaryApplied && r.frameClass !== '검토필요',
+      };
+    }
+    const j = i - N;
     return {
-      index: c.index,
-      timecode: frames[i].timecode,
-      seconds: frames[i].seconds,
-      frameClass: c.frameClass,
-      baseClass: c.baseClass,
-      detections: c.detections,
-      corrections: c.corrections,
-      reviewReasons: c.reviewReasons,
-      inReviewQueue: c.inReviewQueue,
-      captureImagePath: frames[i].imagePath,
-      firstPassClass: verdict1.frames[i].frameClass,
-      secondaryApplied,
-      // 1차에서 검토필요였다가 2차로 다른 등급/정상으로 바뀐 경우
-      secondaryChanged: secondaryApplied && c.frameClass !== '검토필요',
+      index: i,
+      source: 'audio' as const,
+      text: r.text,
+      timecode: r.timecode ?? '',
+      seconds: audioSeconds[j],
+      frameClass: r.frameClass,
+      baseClass: r.baseClass,
+      detections: r.detections,
+      corrections: r.corrections,
+      reviewReasons: r.reviewReasons,
+      inReviewQueue: inQueue(r.frameClass),
+      captureImagePath: '',
+      firstPassClass: r.frameClass,
+      secondaryApplied: false,
+      secondaryChanged: false,
     };
   });
+  uiFrames.sort((a, b) => a.seconds - b.seconds);
 
   return {
     jobId: sampling.jobId,
@@ -213,6 +292,8 @@ export async function runPipeline(
       reviewPendingCount: report.verdict.reviewPendingCount,
       reviewQueueCount: report.verdict.reviewQueueCount,
       secondaryUsed,
+      audioUsed,
+      sttModel: audioUsed ? config.sttModel : null,
       video: {
         fileName: sampling.meta.fileName,
         durationTimecode: sampling.meta.durationTimecode,

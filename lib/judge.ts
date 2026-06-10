@@ -114,7 +114,8 @@ export function makeOpenAIResponder(timeoutMs?: number): RawResponder {
 export const openAIResponder: RawResponder = makeOpenAIResponder();
 
 const VALID_GRADES = new Set(['L1', 'L2', 'L3', '검토필요']);
-const VALID_CATEGORIES = new Set(['A', 'B', 'C', 'D', 'E', 'F']);
+// A~F: 이미지 코드, V: 음성(발화) 코드
+const VALID_CATEGORIES = new Set(['A', 'B', 'C', 'D', 'E', 'F', 'V']);
 
 /** raw 문자열을 파싱·검증한다. 형식이 어긋나면 ok:false. */
 export function parseJudgement(
